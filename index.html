@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Retro Space Shooter</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Courier New', Courier, monospace;
+        }
+        canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: #fff;
+            font-size: 18px;
+            pointer-events: none; /* Allows touches to pass through to canvas */
+            text-shadow: 2px 2px #000;
+        }
+        #game-over-screen {
+            display: none;
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #ff3333;
+            text-align: center;
+            font-size: 24px;
+        }
+        #restart-btn {
+            margin-top: 20px;
+            padding: 10px 20px;
+            background-color: #fff;
+            color: #000;
+            border: none;
+            font-weight: bold;
+            font-size: 18px;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div>Score: <span id="score">0</span></div>
+        <div>Lives: <span id="lives">3</span></div>
+    </div>
+
+    <div id="game-over-screen">
+        <h1>GAME OVER</h1>
+        <p>Final Score: <span id="final-score">0</span></p>
+        <button id="restart-btn" onclick="resetGame()">PLAY AGAIN</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+
+        // UI Elements
+        const scoreEl = document.getElementById("score");
+        const livesEl = document.getElementById("lives");
+        const gameOverScreen = document.getElementById("game-over-screen");
+        const finalScoreEl = document.getElementById("final-score");
+
+        // Set canvas resolution to match screen
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Game State Variables
+        let score = 0;
+        let lives = 3;
+        let gameOver = false;
+
+        // Player Object
+        const player = {
+            x: canvas.width / 2 - 25,
+            y: canvas.height - 80,
+            width: 50,
+            height: 40,
+            speed: 7,
+            color: "#00ffcc",
+            movingLeft: false,
+            movingRight: false
+        };
+
+        // Game Arrays
+        let bullets = [];
+        let enemies = [];
+        let enemySpeed = 2;
+        let spawnRate = 1500; // milliseconds
+        let lastSpawnTime = 0;
+        let lastShotTime = 0;
+        let shootInterval = 300; // automatic fire rate
+
+        // --- Touch Controls for Mobile ---
+        window.addEventListener("touchstart", (e) => {
+            if (gameOver) return;
+            const touchX = e.touches[0].clientX;
+            // If touch is on the left half of the screen, move left. Otherwise right.
+            if (touchX < window.innerWidth / 2) {
+                player.movingLeft = true;
+                player.movingRight = false;
+            } else {
+                player.movingRight = true;
+                player.movingLeft = false;
+            }
+        });
+
+        window.addEventListener("touchend", (e) => {
+            // Stop moving when touches end
+            if (e.touches.length === 0) {
+                player.movingLeft = false;
+                player.movingRight = false;
+            }
+        });
+
+        // --- Keyboard Controls Backup (for testing on PC) ---
+        window.addEventListener("keydown", (e) => {
+            if (e.key === "ArrowLeft" || e.key === "a") player.movingLeft = true;
+            if (e.key === "ArrowRight" || e.key === "d") player.movingRight = true;
+        });
+        window.addEventListener("keyup", (e) => {
+            if (e.key === "ArrowLeft" || e.key === "a") player.movingLeft = false;
+            if (e.key === "ArrowRight" || e.key === "d") player.movingRight = false;
+        });
+
+        // --- Game Functions ---
+
+        function spawnEnemy(timestamp) {
+            if (timestamp - lastSpawnTime > spawnRate) {
+                const size = Math.random() * (40 - 20) + 20;
+                const x = Math.random() * (canvas.width - size);
+                enemies.push({
+                    x: x,
+                    y: -size,
+                    width: size,
+                    height: size,
+                    color: `hsl(${Math.random() * 360}, 100%, 60%)`
+                });
+                lastSpawnTime = timestamp;
+                
+                // Slowly speed up the game as score increases
+                if (spawnRate > 500) spawnRate -= 10;
+            }
+        }
+
+        function autoShoot(timestamp) {
+            if (timestamp - lastShotTime > shootInterval) {
+                bullets.push({
+                    x: player.x + player.width / 2 - 3,
+                    y: player.y,
+                    width: 6,
+                    height: 15,
+                    speed: 9,
+                    color: "#ffff00"
+                });
+                lastShotTime = timestamp;
+            }
+        }
+
+        function checkCollision(rect1, rect2) {
+            return rect1.x < rect2.x + rect2.width &&
+                   rect1.x + rect1.width > rect2.x &&
+                   rect1.y < rect2.y + rect2.height &&
+                   rect1.y + rect1.height > rect2.y;
+        }
+
+        function update(timestamp) {
+            if (gameOver) return;
+
+            // Move Player
+            if (player.movingLeft && player.x > 0) {
+                player.x -= player.speed;
+            }
+            if (player.movingRight && player.x < canvas.width - player.width) {
+                player.x += player.speed;
+            }
+
+            // Shoot bullets automatically
+            autoShoot(timestamp);
+
+            // Update Bullets
+            bullets.forEach((bullet, index) => {
+                bullet.y -= bullet.speed;
+                // Remove off-screen bullets
+                if (bullet.y + bullet.height < 0) bullets.splice(index, 1);
+            });
+
+            // Spawn Enemies
+            spawnEnemy(timestamp);
+
+            // Update Enemies
+            enemies.forEach((enemy, eIndex) => {
+                enemy.y += enemySpeed;
+
+                // Check collision with player
+                if (checkCollision(enemy, player)) {
+                    enemies.splice(eIndex, 1);
+                    lives--;
+                    livesEl.innerText = lives;
+                    if (lives <= 0) {
+                        endGame();
+                    }
+                }
+
+                // Check collision with bullets
+                bullets.forEach((bullet, bIndex) => {
+                    if (checkCollision(bullet, enemy)) {
+                        enemies.splice(eIndex, 1);
+                        bullets.splice(bIndex, 1);
+                        score += 10;
+                        scoreEl.innerText = score;
+                    }
+                });
+
+                // Remove off-screen enemies (escaped)
+                if (enemy.y > canvas.height) {
+                    enemies.splice(eIndex, 1);
+                }
+            });
+        }
+
+        function draw() {
+            // Clear Screen
+            ctx.fillStyle = "rgba(0, 0, 0, 0.3)"; // Gives a slight motion blur effect
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Player (Spaceship shape)
+            ctx.fillStyle = player.color;
+            ctx.beginPath();
+            ctx.moveTo(player.x + player.width / 2, player.y);
+            ctx.lineTo(player.x, player.y + player.height);
+            ctx.lineTo(player.x + player.width, player.y + player.height);
+            ctx.closePath();
+            ctx.fill();
+
+            // Draw Bullets
+            bullets.forEach(bullet => {
+                ctx.fillStyle = bullet.color;
+                ctx.fillRect(bullet.x, bullet.y, bullet.width, bullet.height);
+            });
+
+            // Draw Enemies
+            enemies.forEach(enemy => {
+                ctx.fillStyle = enemy.color;
+                ctx.fillRect(enemy.x, enemy.y, enemy.width, enemy.height);
+            });
+        }
+
+        function gameLoop(timestamp) {
+            update(timestamp);
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function endGame() {
+            gameOver = true;
+            finalScoreEl.innerText = score;
+            gameOverScreen.style.display = "block";
+        }
+
+        function resetGame() {
+            score = 0;
+            lives = 3;
+            spawnRate = 1500;
+            bullets = [];
+            enemies = [];
+            gameOver = false;
+            
+            scoreEl.innerText = score;
+            livesEl.innerText = lives;
+            gameOverScreen.style.display = "none";
+            
+            player.x = canvas.width / 2 - 25;
+        }
+
+        // Start the game loop
+        requestAnimationFrame(gameLoop);
+    </script>
+</body>
+</html>
